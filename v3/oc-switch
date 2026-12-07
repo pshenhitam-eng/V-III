@@ -195,6 +195,30 @@ msg()  { echo -e "${MUTED}$1${NC}"; }
 warn() { echo -e "${ORANGE}$1${NC}" >&2; }
 die()  { echo -e "${RED}ERROR: $1${NC}" >&2; exit 1; }
 
+require_version() {
+  [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Format versi tidak valid: $1"
+}
+
+sh_quote() {
+  python3 -c 'import shlex,sys; print(shlex.quote(sys.argv[1]))' "$1"
+}
+
+resolve_path() {
+  python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"
+}
+
+sort_versions() {
+  if sort -V </dev/null >/dev/null 2>&1; then
+    sort -V
+  else
+    python3 -c 'import re,sys
+def key(line):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", line)]
+for line in sorted(sys.stdin, key=key):
+    sys.stdout.write(line)'
+  fi
+}
+
 usage() {
   cat <<EOF
 oc-switch — ganti versi CLI OpenCode
@@ -400,10 +424,15 @@ list_installed() {
 remove_version() {
   local version="$1"
   version="${version#v}"
+  require_version "$version"
   [[ -d "$VERSIONS_DIR/$version" ]] || die "Versi $version tidak terpasang."
+  local active_target=""
+  if [[ -L "$ACTIVE" ]]; then
+    active_target="$(resolve_path "$ACTIVE" 2>/dev/null || readlink "$ACTIVE" || true)"
+  fi
   rm -rf "$VERSIONS_DIR/$version"
   msg "Versi $version dihapus."
-  if [[ -L "$ACTIVE" ]] && [[ "$(readlink -f "$ACTIVE")" == "$VERSIONS_DIR/$version/"* ]]; then
+  if [[ -n "$active_target" && "$active_target" == "$VERSIONS_DIR/$version/"* ]]; then
     rm -f "$ACTIVE" "$BIN_DIR/opencode2"
     msg "Symlink aktif dihapus."
   fi

@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-URL="https://github.com/pshenhitam-eng/opencode-v3-switch/raw/refs/heads/master/v3/install-standalone.sh"
+API="https://api.github.com/repos/pshenhitam-eng/opencode-v3-switch/contents/v3/install-standalone.sh"
 CACHE="${TERMUX_TOOLS_HOME:-$HOME/.termux-tools}/install-standalone.sh"
 
 usage() {
@@ -32,7 +32,9 @@ fi
 if command -v curl >/dev/null 2>&1; then
   mkdir -p "$(dirname "$CACHE")"
   tmp="$CACHE.tmp"
-  if curl -fsSL "$URL" -o "$tmp" 2>/dev/null && bash -n "$tmp"; then
+  if curl -fsSL "$API" 2>/dev/null \
+      | python3 -c 'import json,sys,base64; sys.stdout.write(base64.b64decode(json.load(sys.stdin)["content"]).decode())' > "$tmp" \
+      && bash -n "$tmp"; then
     mv -f "$tmp" "$CACHE"
     chmod 755 "$CACHE"
   else

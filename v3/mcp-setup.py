@@ -55,6 +55,9 @@ def strip_jsonc(text: str) -> str:
 
 
 def config_path() -> Path | None:
+    override = os.environ.get("OPENCODE_CONFIG")
+    if override:
+        return Path(override)
     base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     for name in ("opencode.jsonc", "opencode.json"):
         path = base / "opencode" / name
@@ -84,7 +87,7 @@ def main() -> int:
         data = json.loads(strip_jsonc(raw))
     except Exception as exc:
         print(f"Config {path} tidak bisa diparse: {exc}", file=sys.stderr)
-        return 0
+        return 2
 
     if not isinstance(data, dict):
         print("Config bukan objek JSON; dilewati.", file=sys.stderr)
