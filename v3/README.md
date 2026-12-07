@@ -164,6 +164,7 @@ Catatan: unduhan npm kadang timeout, jadi curl memakai `--retry 3 --max-time 120
 | `termux-tools` | Installer kumpulan CLI Termux (`bin/`) |
 | `upgradeV3` | Upgrade cepat OpenCode v3 (`bin/`, `/upgradeV3`) |
 | `oc-switch` | CLI pengelola/penukar versi OpenCode (lihat `SWITCH.md`) |
+| `test-oc-switch.sh` | Regression test `oc-switch` + `mcp-setup.py` |
 | `SWITCH.md` | Dokumentasi `oc-switch` |
 | `README.md` | Dokumentasi ini |
 

@@ -603,6 +603,8 @@ agent_create() {
 ask() {
   local prompt="$*"
   [[ -n "$prompt" ]] || die "Pakai: oc-switch ask '<perintah>'"
+  # Cegah prompt yang diawali '-' dianggap opsi CLI.
+  [[ "$prompt" == -* ]] && prompt=" $prompt"
   agent_auto "$prompt" || true
 
   local agent model out
@@ -679,7 +681,7 @@ case "${1:-help}" in
         agent_create "$*" ;;
       *) die "Pakai: oc-switch agent list|use|auto|recommend|create" ;;
     esac ;;
-  ask) ask "$*" ;;
+  ask) shift; ask "$*" ;;
   help|-h|--help) usage ;;
   *) die "Perintah tidak dikenal: $1. Jalankan 'oc-switch help'." ;;
 esac
