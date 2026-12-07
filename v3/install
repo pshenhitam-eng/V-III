@@ -12,7 +12,8 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_SOURCE="${BASH_SOURCE[0]:-$0}"
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_SOURCE" 2>/dev/null || echo .)" && pwd -P)"
 BASE="https://opencode.ai"
 REGISTRY="https://registry.npmjs.org"
 INSTALL_DIR="${OPENCODE_INSTALL_DIR:-${HOME}/.opencode/bin}"
