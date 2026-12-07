@@ -55,6 +55,24 @@ install-v3-opencode --version 1.16.0 --no-modify-path
 
 File: `bin/install-v3-opencode` (symlink di `/usr/local/bin`).
 
+Variasi Termux — `pkg install opencodev3`:
+
+```bash
+pkg install opencodev3
+pkg install opencodev3 --list
+```
+
+File `bin/pkg` membungkus `pkg` asli. Hanya `install opencodev3` yang
+ditangani wrapper; perintah `pkg` lain diteruskan ke
+`/data/data/com.termux/files/usr/bin/pkg.real`. Default wrapper:
+`--dir /tmp/termux-test/bin --version 1.16.0 --no-modify-path --skip-mcp`.
+
+Untuk mengembalikan `pkg` asli:
+```bash
+mv /data/data/com.termux/files/usr/bin/pkg.real \
+   /data/data/com.termux/files/usr/bin/pkg
+```
+
 ## Opsi
 
 ```bash
@@ -106,6 +124,7 @@ Catatan: unduhan npm kadang timeout, jadi curl memakai `--retry 3 --max-time 120
 | `install` | Installer versi dua file |
 | `mcp-setup.py` | Helper validasi MCP untuk versi dua file |
 | `install-v3-opencode` | Wrapper curl|bash satu perintah (`bin/`) |
+| `pkg` | Wrapper `pkg install opencodev3` untuk Termux (`bin/`) |
 | `oc-switch` | CLI pengelola/penukar versi OpenCode (lihat `SWITCH.md`) |
 | `SWITCH.md` | Dokumentasi `oc-switch` |
 | `README.md` | Dokumentasi ini |

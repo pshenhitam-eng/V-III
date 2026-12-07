@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# pkg wrapper: menangani `pkg install opencodev3` saja.
+#Semua perintah pkg lain diteruskan ke pkg asli Termux.
+
+set -euo pipefail
+
+find_real_pkg() {
+  local candidate
+  for candidate in \
+    "${REAL_PKG:-}" \
+    /data/data/com.termux/files/usr/bin/pkg.real \
+    /data/data/com.termux/files/usr/bin/pkg
+  do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [[ "${1:-}" == "install" && "${2:-}" == "opencodev3" ]]; then
+  shift 2
+  extra=()
+  for arg in "$@"; do
+    [[ "$arg" == "--" ]] || extra+=("$arg")
+  done
+  exec install-v3-opencode \
+    --dir /tmp/termux-test/bin \
+    --version 1.16.0 \
+    --no-modify-path \
+    --skip-mcp \
+    "${extra[@]}"
+fi
+
+if real="$(find_real_pkg)"; then
+  exec "$real" "$@"
+fi
+
+echo "ERROR: pkg asli tidak ditemukan." >&2
+exit 1
