@@ -43,6 +43,17 @@ Opsi: `--dir <path>` (folder instalasi custom, atau env `OPENCODE_INSTALL_DIR`),
 Verifikasi di mesin ini: `✓ opencode_console  connected`; `--mcp-only`
 mendeteksi server yang sudah ada dan tidak mengubahnya.
 
+## Upgrade cepat
+
+```bash
+/upgradeV3                       # versi terbaru
+/upgradeV3 --version 1.16.0      # versi tertentu
+upgradeV3 --help
+```
+
+Script `/upgradeV3` menyegarkan cache installer dari GitHub lalu menjalankan
+installer. Cache fallback tetap dipakai saat offline.
+
 ## CLI wrapper
 
 Satu perintah tanpa mengetik URL panjang:
@@ -147,6 +158,7 @@ Catatan: unduhan npm kadang timeout, jadi curl memakai `--retry 3 --max-time 120
 | `install-v3-opencode` | Wrapper curl|bash satu perintah (`bin/`) |
 | `pkg` | Wrapper `pkg install opencodev3|termux-tools` (`bin/`) |
 | `termux-tools` | Installer kumpulan CLI Termux (`bin/`) |
+| `upgradeV3` | Upgrade cepat OpenCode v3 (`bin/`, `/upgradeV3`) |
 | `oc-switch` | CLI pengelola/penukar versi OpenCode (lihat `SWITCH.md`) |
 | `SWITCH.md` | Dokumentasi `oc-switch` |
 | `README.md` | Dokumentasi ini |

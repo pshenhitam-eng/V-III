@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# /upgradeV3 — upgrade OpenCode v3 ke versi terbaru (atau versi tertentu).
+# Repo: https://github.com/pshenhitam-eng/opencode-v3-switch
+
+set -euo pipefail
+
+URL="https://github.com/pshenhitam-eng/opencode-v3-switch/raw/refs/heads/master/v3/install-standalone.sh"
+CACHE="${TERMUX_TOOLS_HOME:-$HOME/.termux-tools}/install-standalone.sh"
+
+usage() {
+  cat <<EOF
+upgradeV3 — upgrade OpenCode v3
+
+Usage:
+  upgradeV3 [argumen installer]
+
+Contoh:
+  upgradeV3                         # versi terbaru (2.4.5)
+  upgradeV3 --version 1.16.0        # versi tertentu
+  upgradeV3 --dir /opt/opencode/bin
+  upgradeV3 --skip-mcp
+  upgradeV3 --help
+EOF
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+# Segarkan cache installer bila jaringan tersedia; gunakan cache lama jika gagal.
+if command -v curl >/dev/null 2>&1; then
+  mkdir -p "$(dirname "$CACHE")"
+  tmp="$CACHE.tmp"
+  if curl -fsSL "$URL" -o "$tmp" 2>/dev/null && bash -n "$tmp"; then
+    mv -f "$tmp" "$CACHE"
+    chmod 755 "$CACHE"
+  else
+    rm -f "$tmp"
+  fi
+fi
+
+[[ -f "$CACHE" ]] || { echo "ERROR: installer tidak tersedia dan gagal diunduh." >&2; exit 1; }
+
+if (( $# > 0 )); then
+  exec bash "$CACHE" "$@"
+fi
+exec bash "$CACHE"
