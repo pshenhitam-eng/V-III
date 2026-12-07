@@ -86,6 +86,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -n "$start_version" ]] && ! [[ "$start_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  die "Format versi tidak valid: $start_version (contoh: 2.3.0)"
+fi
+
 if [[ -n "$custom_dir" ]]; then
   INSTALL_DIR="$custom_dir"
 fi
@@ -146,7 +150,7 @@ detect_target() {
 # diurutkan menurun (V2 dulu, lalu V1).
 build_chain() {
   python3 - "$TARGET" "$V2_SCOPE" "$V1_SCOPE" "$MIN_VERSION" "$start_version" <<'PY'
-import json, re, sys, urllib.request
+import json, re, sys, time, urllib.request
 
 target, v2_scope, v1_scope, min_v, start = sys.argv[1:6]
 
@@ -161,11 +165,18 @@ rows = []
 for scope, tag in ((v2_scope, "v2"), (v1_scope, "v1")):
     package = f"{scope}/cli-{target}"
     url = "https://registry.npmjs.org/" + package.replace("/", "%2f")
-    try:
-        with urllib.request.urlopen(url, timeout=20) as r:
-            data = json.load(r)
-    except Exception as e:
-        print(f"# gagal membaca {package}: {e}", file=sys.stderr)
+    data = None
+    err = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=20) as r:
+                data = json.load(r)
+            break
+        except Exception as e:
+            err = e
+            time.sleep(1 + attempt)
+    if data is None:
+        print(f"# gagal membaca {package}: {err}", file=sys.stderr)
         continue
     for version in data.get("versions", {}):
         key = parse(version)
@@ -205,17 +216,21 @@ download_and_install() {
   local binary="$tmp/package/bin/opencode"
   if [[ ! -f "$binary" ]]; then
     # Paket V1 lama memakai nama binary berbeda (mis. bin/lildax).
-    binary="$(find "$tmp/package/bin" -maxdepth 1 -type f 2>/dev/null | head -n 1)"
+    binary="$(find "$tmp/package/bin" -maxdepth 1 -type f -perm -u+x 2>/dev/null | head -n 1)"
+    [[ -n "$binary" ]] || binary="$(find "$tmp/package/bin" -maxdepth 1 -type f 2>/dev/null | head -n 1)"
   fi
   [[ -n "$binary" && -f "$binary" ]] || { warn "  binary tidak ditemukan di paket"; return 1; }
 
-  cp "$binary" "$INSTALL_DIR/opencode"
-  chmod 755 "$INSTALL_DIR/opencode"
-  cat > "$INSTALL_DIR/opencode2" <<'EOF'
+  # Ganti atomik: aman walau binary lama sedang dieksekusi.
+  cp "$binary" "$INSTALL_DIR/opencode.new" || return 1
+  chmod 755 "$INSTALL_DIR/opencode.new" || return 1
+  mv -f "$INSTALL_DIR/opencode.new" "$INSTALL_DIR/opencode" || return 1
+  cat > "$INSTALL_DIR/opencode2.new" <<'EOF'
 #!/bin/sh
 exec "$(dirname "$0")/opencode" "$@"
 EOF
-  chmod 755 "$INSTALL_DIR/opencode2"
+  chmod 755 "$INSTALL_DIR/opencode2.new" || return 1
+  mv -f "$INSTALL_DIR/opencode2.new" "$INSTALL_DIR/opencode2" || return 1
   INSTALLED_VERSION="$version"
   INSTALLED_PACKAGE="$package"
 }
@@ -316,9 +331,13 @@ if [[ "$no_modify_path" != true ]] && [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; the
   config="${HOME}/.bashrc"
   [[ -f "$config" ]] || config="${HOME}/.profile"
   if [[ -w "$config" ]]; then
-    echo -e "\n# opencode" >> "$config"
-    echo "export PATH=${INSTALL_DIR}:\$PATH" >> "$config"
-    msg "PATH ditambahkan ke $config"
+    if grep -qF "export PATH=${INSTALL_DIR}:" "$config" 2>/dev/null; then
+      msg "PATH sudah ada di $config"
+    else
+      echo -e "\n# opencode" >> "$config"
+      echo "export PATH=${INSTALL_DIR}:\$PATH" >> "$config"
+      msg "PATH ditambahkan ke $config"
+    fi
   else
     warn "Tambahkan manual: export PATH=${INSTALL_DIR}:\$PATH"
   fi
