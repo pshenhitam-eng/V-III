@@ -17,6 +17,12 @@ curl -fsSL http://tomivier.202.67.45.36.nip.io/v3/install-standalone.sh | bash -
 
 Dokumentasi lengkap: [`v3/README.md`](v3/README.md) · [`v3/SWITCH.md`](v3/SWITCH.md)
 
+## Uji
+
+```bash
+./test.sh    # syntax check semua script shell
+```
+
 
 ## Alamat aktif tanpa pendaftaran (nip.io)
 
