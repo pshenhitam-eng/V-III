@@ -25,6 +25,6 @@ fi
 
 CACHE="${TERMUX_TOOLS_HOME:-$HOME/.termux-tools}/install-standalone.sh"
 if [[ -f "$CACHE" ]]; then
-  exec bash "$CACHE" -s -- "$@"
+  exec bash "$CACHE" "$@"
 fi
 curl -fsSL "$URL" | bash -s -- "$@"

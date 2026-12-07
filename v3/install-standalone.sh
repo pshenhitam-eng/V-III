@@ -31,6 +31,14 @@ msg()  { echo -e "${MUTED}$1${NC}"; }
 warn() { echo -e "${ORANGE}$1${NC}" >&2; }
 die()  { echo -e "${RED}ERROR: $1${NC}" >&2; exit 1; }
 
+print_banner() {
+  echo -e ""
+  echo -e "${MUTED}█▀▀█ █▀▀█ █▄▄█ ▀█▀ █  █ ▀█▀ █▀▀▀ █▀▀█${NC}"
+  echo -e "${MUTED}  █  █░░█ █▀▀█  █  █  █  █  █▀▀  █▀▀▄${NC}"
+  echo -e "${MUTED}  ▀  ▀▀▀▀ ▀  ▀  ▀   ▀▀   ▀  ▀▀▀▀ ▀  ▀${NC}"
+  echo -e ""
+}
+
 usage() {
   cat <<EOF
 OpenCode v3 installer (V2 -> V1, turun sampai 1.16.0)
@@ -458,4 +466,5 @@ if [[ "$no_modify_path" != true ]] && [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; the
   fi
 fi
 
+print_banner
 msg "Selesai. Jalankan: opencode"
