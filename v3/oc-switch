@@ -379,14 +379,13 @@ install_version() {
 use_version() {
   local version="$1"
   version="${version#v}"
+  require_version "$version"
   [[ -x "$VERSIONS_DIR/$version/opencode" ]] || die "Versi $version belum terpasang. Jalankan: oc-switch install $version"
   mkdir -p "$BIN_DIR"
   ln -sfn "$VERSIONS_DIR/$version/opencode" "$ACTIVE"
-  cat > "$BIN_DIR/opencode2" <<EOF
-#!/bin/sh
-exec "$VERSIONS_DIR/$version/opencode" "\$@"
-EOF
-  chmod 755 "$BIN_DIR/opencode2"
+  printf '#!/bin/sh\nexec %s "$@"\n' "$(sh_quote "$VERSIONS_DIR/$version/opencode")" > "$BIN_DIR/opencode2.new"
+  chmod 755 "$BIN_DIR/opencode2.new"
+  mv -f "$BIN_DIR/opencode2.new" "$BIN_DIR/opencode2"
   msg "Aktif: $version -> $ACTIVE"
 }
 

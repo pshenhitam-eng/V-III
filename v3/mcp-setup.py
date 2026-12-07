@@ -112,11 +112,13 @@ def main() -> int:
         fixes = []
         if entry.get("type") != "remote":
             entry["type"] = "remote"
+            for key in ("command", "environment"):
+                entry.pop(key, None)
             fixes.append("type=remote")
         if entry.get("url") != url:
             entry["url"] = url
             fixes.append("url")
-        if entry.get("oauth") is False:
+        if entry.get("oauth") is False and not entry.get("headers"):
             entry.pop("oauth", None)
             fixes.append("oauth=dihapus (default true)")
         if entry.get("disabled") is True:
