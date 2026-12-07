@@ -25,11 +25,9 @@ if [[ "${1:-}" == "install" && "${2:-}" == "opencodev3" ]]; then
   for arg in "$@"; do
     [[ "$arg" == "--" ]] || extra+=("$arg")
   done
+  local_dir="${OPENCODEV3_DIR:-$HOME/.opencode/bin}"
   exec install-v3-opencode \
-    --dir /tmp/termux-test/bin \
-    --version 1.16.0 \
-    --no-modify-path \
-    --skip-mcp \
+    --dir "$local_dir" \
     "${extra[@]}"
 fi
 

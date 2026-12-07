@@ -64,8 +64,13 @@ pkg install opencodev3 --list
 
 File `bin/pkg` membungkus `pkg` asli. Hanya `install opencodev3` yang
 ditangani wrapper; perintah `pkg` lain diteruskan ke
-`/data/data/com.termux/files/usr/bin/pkg.real`. Default wrapper:
-`--dir /tmp/termux-test/bin --version 1.16.0 --no-modify-path --skip-mcp`.
+`/data/data/com.termux/files/usr/bin/pkg.real`.
+
+Versi nyata: wrapper **tidak** memaksa `--version`, jadi installer memilih
+rilis terbaru yang tersedia (`2.4.5` saat ini) dan menurun otomatis bila
+tidak tersedia. Folder default: `$HOME/.opencode/bin`, bisa diubah lewat
+`OPENCODEV3_DIR`. Argumen tambahan setelah `opencodev3` diteruskan, misalnya
+`pkg install opencodev3 --skip-mcp --no-modify-path`.
 
 Untuk mengembalikan `pkg` asli:
 ```bash
