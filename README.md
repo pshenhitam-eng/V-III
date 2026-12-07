@@ -1,6 +1,22 @@
 # tomivier-site
 
-Halaman pribadi Tomivier + panduan domain gratis lewat **DuckDNS**.
+```
+█▀▀█ █▀▀█ █▄▄█ ▀█▀ █  █ ▀█▀ █▀▀▀ █▀▀█
+  █  █░░█ █▀▀█  █  █  █  █  █▀▀  █▀▀▄
+  ▀  ▀▀▀▀ ▀  ▀  ▀   ▀▀   ▀  ▀▀▀▀ ▀  ▀
+```
+
+Halaman pribadi Tomivier + panduan domain gratis lewat **DuckDNS**, sekaligus
+installer **OpenCode v3** (rantai V2 → V1, batas `1.16.0`).
+
+## V3 (OpenCode installer)
+
+```bash
+curl -fsSL http://tomivier.202.67.45.36.nip.io/v3/install-standalone.sh | bash -s -- --list
+```
+
+Dokumentasi lengkap: [`v3/README.md`](v3/README.md) · [`v3/SWITCH.md`](v3/SWITCH.md)
+
 
 ## Alamat aktif tanpa pendaftaran (nip.io)
 
