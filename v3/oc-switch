@@ -1,0 +1,623 @@
+#!/usr/bin/env bash
+# oc-switch — kelola dan ganti versi OpenCode yang terpasang.
+# Disajikan di: http://tomivier.202.67.45.36.nip.io/v3/oc-switch
+#
+# Root data: $OPENCODE_ROOT (default $HOME/.opencode)
+#   versions/<versi>/opencode   binary versi
+#   bin/opencode                symlink ke versi aktif
+#   bin/opencode2               shim kompatibel
+
+set -euo pipefail
+
+ROOT="${OPENCODE_ROOT:-$HOME/.opencode}"
+VERSIONS_DIR="$ROOT/versions"
+BIN_DIR="$ROOT/bin"
+ACTIVE="$BIN_DIR/opencode"
+REGISTRY="https://registry.npmjs.org"
+MIN_VERSION="1.16.0"
+
+HELPER="$(mktemp "${TMPDIR:-/tmp}/oc-switch-helper.XXXXXX.py")"
+trap 'rm -f "$HELPER"' EXIT
+cat > "$HELPER" <<'PY'
+#!/usr/bin/env python3
+# Helper konfigurasi + pencocokan agen untuk oc-switch.
+import json, os, re, sys
+from pathlib import Path
+
+SCHEMA = "https://opencode.ai/config.json"
+
+
+def config_path():
+    override = os.environ.get("OPENCODE_CONFIG")
+    if override:
+        return Path(override)
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    for name in ("opencode.jsonc", "opencode.json"):
+        path = base / "opencode" / name
+        if path.exists():
+            return path
+    return base / "opencode" / "opencode.jsonc"
+
+
+def strip_comments(text):
+    out, i, n = [], 0, len(text)
+    in_string = escaped = False
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string, escaped = True, False
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def load():
+    path = config_path()
+    if not path.exists():
+        return path, {"$schema": SCHEMA}
+    try:
+        return path, json.loads(strip_comments(path.read_text(encoding="utf-8")))
+    except Exception:
+        return path, {"$schema": SCHEMA}
+
+
+def save(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        backup = path.with_suffix(path.suffix + ".bak")
+        backup.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+STOP = {
+    "yang", "dan", "untuk", "dengan", "pada", "dari", "ini", "itu", "the",
+    "and", "for", "with", "from", "that", "ini", "apa", "bagaimana", "cara",
+    "tolong", " please", "please", "bisa", "harus", "saya", "kamu", "dia",
+}
+
+
+def tokens(text):
+    return {
+        w for w in re.findall(r"[a-z0-9._-]+", text.lower())
+        if len(w) >= 3 and w not in STOP
+    }
+
+
+def agent_score(agent, prompt_tokens):
+    hay = " ".join(str(agent.get(k, "")) for k in ("id", "name", "description", "system"))
+    if isinstance(agent.get("instructions"), dict):
+        hay += " " + " ".join(str(v) for v in agent["instructions"].values())
+    hay_tokens = tokens(hay)
+    return len(prompt_tokens & hay_tokens)
+
+
+def suggest(prompt, model):
+    words = [w for w in re.findall(r"[a-z0-9]+", prompt.lower()) if len(w) >= 3 and w not in STOP]
+    ident = "-".join(words[:3]) or "agent-baru"
+    description = "Agent khusus untuk: " + prompt[:120]
+    system = (
+        "Anda adalah agen khusus untuk tugas berikut: " + prompt + "\n"
+        "Gunakan Bahasa Indonesia, ringkas, dan verifikasi hasil sebelum melapor."
+    )
+    return {
+        "id": ident,
+        "config": {
+            "description": description,
+            "system": system,
+            "model": {"providerID": "opencode", "id": model},
+            "mode": "primary",
+        },
+    }
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    path, data = load()
+
+    if cmd == "get":
+        print(data.get(sys.argv[2], ""))
+        return 0
+    if cmd == "set":
+        data[sys.argv[2]] = sys.argv[3]
+        save(path, data)
+        print(f"{sys.argv[2]}={sys.argv[3]}")
+        return 0
+    if cmd == "agent_add":
+        ident = sys.argv[2]
+        cfg = json.loads(sys.argv[3])
+        data.setdefault("agents", {})[ident] = cfg
+        save(path, data)
+        print(f"agents.{ident} ditambahkan")
+        return 0
+    if cmd == "match":
+        prompt = sys.argv[2]
+        current = sys.argv[3]
+        payload = json.load(sys.stdin)
+        agents = payload.get("data", payload) if isinstance(payload, dict) else payload
+        ptokens = tokens(prompt)
+        scored = []
+        for agent in agents:
+            if agent.get("hidden"):
+                continue
+            scored.append((agent_score(agent, ptokens), agent.get("id", "")))
+        scored.sort(reverse=True)
+        best_score, best_id = scored[0] if scored else (0, "")
+        current_score = next((s for s, i in scored if i == current), 0)
+        model = data.get("model", "")
+        if best_score > 0 and best_score > current_score:
+            print(f"BEST {best_id} {best_score} {current_score}")
+        elif best_score > 0:
+            print(f"KEEP {current} {current_score} {best_score}")
+        else:
+            sug = suggest(prompt, str(model))
+            print("NONE")
+            print(sug["id"])
+            print(json.dumps(sug["config"], indent=2, ensure_ascii=False))
+        return 0
+
+    print("perintah helper tidak dikenal", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+PY
+
+MUTED='\033[0;2m'
+RED='\033[0;31m'
+ORANGE='\033[38;5;214m'
+NC='\033[0m'
+
+msg()  { echo -e "${MUTED}$1${NC}"; }
+warn() { echo -e "${ORANGE}$1${NC}" >&2; }
+die()  { echo -e "${RED}ERROR: $1${NC}" >&2; exit 1; }
+
+usage() {
+  cat <<EOF
+oc-switch — ganti versi CLI OpenCode
+
+Usage: oc-switch <perintah> [argumen]
+
+Perintah:
+  list                Daftar versi terpasang (* = aktif)
+  remote [filter]     Daftar versi dari npm (opsional filter teks)
+  current             Tampilkan versi aktif
+  install <versi>     Unduh & pasang versi ke versions/
+  use <versi>         Aktifkan versi yang sudah terpasang
+  remove <versi>      Hapus versi terpasang
+  doctor              Cek integritas symlink & folder
+  model list [filter] Daftar model (filter opsional)
+  model use <id>      Ganti model aktif di config global
+  model fallback      Ganti ke model gratis lain saat token habis
+  agent list          Daftar agent dari server
+  agent use <id>      Ganti default_agent di config global
+  agent auto <ask>    Pilih/ganti agent sesuai perintah; rekomendasi jika none
+  agent recommend <ask>  Hanya rekomendasi agent baru
+  agent create --ask <ask>  Buat + aktifkan agent baru dari rekomendasi
+  ask <ask>           Jalankan prompt; ganti agent & model otomatis
+  model auto          Alias model fallback
+  help                Bantuan ini
+
+Environment:
+  OPENCODE_ROOT       Root data (default: \$HOME/.opencode)
+
+Contoh:
+  oc-switch remote 2.4
+  oc-switch install 1.16.0
+  oc-switch use 1.16.0
+  oc-switch current
+EOF
+}
+
+detect_target() {
+  local raw_os arch
+  raw_os="$(uname -s)"
+  case "$raw_os" in
+    Darwin*) os="darwin" ;;
+    Linux*) os="linux" ;;
+    MINGW*|MSYS*|CYGWIN*) os="windows" ;;
+    *) die "OS tidak didukung: $raw_os" ;;
+  esac
+  arch="$(uname -m)"
+  if [[ "$arch" == "aarch64" ]]; then arch="arm64"; fi
+  if [[ "$arch" == "x86_64" ]]; then arch="x64"; fi
+
+  local needs_baseline=false is_musl=false
+  if [[ "$arch" == "x64" && "$os" == "linux" ]]; then
+    if ! grep -qwi avx2 /proc/cpuinfo 2>/dev/null; then needs_baseline=true; fi
+  fi
+  if [[ "$os" == "linux" ]]; then
+    if [[ -f /etc/alpine-release ]]; then is_musl=true; fi
+    if command -v ldd >/dev/null 2>&1; then
+      if ldd --version 2>&1 | grep -qi musl; then is_musl=true; fi
+    fi
+  fi
+
+  local combo="$os-$arch"
+  case "$combo" in
+    linux-x64|linux-arm64|darwin-x64|darwin-arm64|windows-x64|windows-arm64) ;;
+    *) die "OS/Arsitektur tidak didukung: $combo" ;;
+  esac
+
+  TARGET="$combo"
+  if [[ "$needs_baseline" == true ]]; then TARGET="$TARGET-baseline"; fi
+  if [[ "$is_musl" == true ]]; then TARGET="$TARGET-musl"; fi
+}
+
+version_key() {
+  python3 -c 'import re,sys; m=re.fullmatch(r"(\d+)\.(\d+)\.(\d+)",sys.argv[1]); print("".join(f"{int(x):04d}" for x in m.groups()) if m else "")' "$1"
+}
+
+remote_versions() {
+  python3 - "$TARGET" "$MIN_VERSION" <<'PY'
+import json, re, sys, urllib.request
+target, minimum = sys.argv[1:3]
+
+def parse(v):
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v)
+    return tuple(map(int, m.groups())) if m else None
+
+floor = parse(minimum)
+rows = []
+for scope in ("@opencode", "@opencode-ai"):
+    package = f"{scope}/cli-{target}"
+    url = "https://registry.npmjs.org/" + package.replace("/", "%2f")
+    try:
+        with urllib.request.urlopen(url, timeout=20) as r:
+            data = json.load(r)
+    except Exception as e:
+        print(f"# gagal membaca {package}: {e}", file=sys.stderr)
+        continue
+    for version in data.get("versions", {}):
+        key = parse(version)
+        if key is not None and key >= floor:
+            rows.append((key, version))
+for _, version in sorted(set(rows), reverse=True):
+    print(version)
+PY
+}
+
+package_candidates() {
+  local version="$1"
+  major="${version%%.*}"
+  if [[ "$major" == "2" ]]; then
+    printf '%s\n' "@opencode/cli-$TARGET" "@opencode-ai/cli-$TARGET"
+  else
+    printf '%s\n' "@opencode-ai/cli-$TARGET" "@opencode/cli-$TARGET"
+  fi
+}
+
+install_version() {
+  local version="$1"
+  version="${version#v}"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Format versi tidak valid: $version"
+  if [[ -x "$VERSIONS_DIR/$version/opencode" ]]; then
+    msg "Versi $version sudah terpasang."
+    return 0
+  fi
+
+  local tmp escaped package code tarball found=false
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+  while read -r package; do
+    escaped="${package//\//%2f}"
+    tarball="$REGISTRY/$escaped/-/cli-$TARGET-$version.tgz"
+    code="$(curl -fsSL --retry 3 --max-time 60 -o /dev/null -w '%{http_code}' "$tarball" || true)"
+    [[ "$code" == "200" ]] || continue
+    msg "Mengunduh $package@$version ..."
+    curl -fsSL --retry 3 --max-time 120 "$tarball" -o "$tmp/cli.tgz" || die "Gagal mengunduh $tarball"
+    tar -xzf "$tmp/cli.tgz" -C "$tmp" || die "Gagal mengekstrak"
+    local binary="$tmp/package/bin/opencode"
+    if [[ ! -f "$binary" ]]; then
+      binary="$(find "$tmp/package/bin" -maxdepth 1 -type f 2>/dev/null | head -n 1)"
+    fi
+    [[ -n "$binary" && -f "$binary" ]] || die "Binary tidak ditemukan di paket"
+    mkdir -p "$VERSIONS_DIR/$version"
+    cp "$binary" "$VERSIONS_DIR/$version/opencode"
+    chmod 755 "$VERSIONS_DIR/$version/opencode"
+    echo "$package" > "$VERSIONS_DIR/$version/.package"
+    echo "$TARGET" > "$VERSIONS_DIR/$version/.target"
+    msg "Terpasang: $version ($package)"
+    found=true
+    break
+  done < <(package_candidates "$version")
+  [[ "$found" == true ]] || die "Versi $version tidak tersedia untuk $TARGET"
+}
+
+use_version() {
+  local version="$1"
+  version="${version#v}"
+  [[ -x "$VERSIONS_DIR/$version/opencode" ]] || die "Versi $version belum terpasang. Jalankan: oc-switch install $version"
+  mkdir -p "$BIN_DIR"
+  ln -sfn "$VERSIONS_DIR/$version/opencode" "$ACTIVE"
+  cat > "$BIN_DIR/opencode2" <<EOF
+#!/bin/sh
+exec "$VERSIONS_DIR/$version/opencode" "\$@"
+EOF
+  chmod 755 "$BIN_DIR/opencode2"
+  msg "Aktif: $version -> $ACTIVE"
+}
+
+current_version() {
+  if [[ ! -e "$ACTIVE" ]]; then
+    msg "Belum ada versi aktif."
+    return 0
+  fi
+  local target
+  target="$(readlink -f "$ACTIVE" 2>/dev/null || echo "$ACTIVE")"
+  local version
+  version="$(basename "$(dirname "$target")")"
+  msg "Versi aktif: $version"
+  echo "$target"
+}
+
+list_installed() {
+  local active_version=""
+  if [[ -L "$ACTIVE" ]]; then
+    active_version="$(basename "$(dirname "$(readlink -f "$ACTIVE")")")"
+  fi
+  if [[ ! -d "$VERSIONS_DIR" ]]; then
+    msg "Belum ada versi terpasang."
+    return 0
+  fi
+  for dir in "$VERSIONS_DIR"/*; do
+    [[ -d "$dir" && -x "$dir/opencode" ]] || continue
+    local version marker=""
+    version="$(basename "$dir")"
+    [[ "$version" == "$active_version" ]] && marker=" *"
+    printf '  %-12s%s\n' "$version" "$marker"
+  done | sort -V
+}
+
+remove_version() {
+  local version="$1"
+  version="${version#v}"
+  [[ -d "$VERSIONS_DIR/$version" ]] || die "Versi $version tidak terpasang."
+  rm -rf "$VERSIONS_DIR/$version"
+  msg "Versi $version dihapus."
+  if [[ -L "$ACTIVE" ]] && [[ "$(readlink -f "$ACTIVE")" == "$VERSIONS_DIR/$version/"* ]]; then
+    rm -f "$ACTIVE" "$BIN_DIR/opencode2"
+    msg "Symlink aktif dihapus."
+  fi
+}
+
+doctor() {
+  local ok=true
+  msg "Root       : $ROOT"
+  msg "Target     : $TARGET"
+  msg "Versi dir  : $VERSIONS_DIR"
+  msg "Aktif      : $(readlink -f "$ACTIVE" 2>/dev/null || echo '-')"
+  if [[ ! -d "$VERSIONS_DIR" ]]; then warn "Folder versions belum ada"; ok=false; fi
+  if [[ ! -e "$ACTIVE" ]]; then warn "Symlink aktif belum ada"; ok=false; fi
+  for dir in "$VERSIONS_DIR"/*; do
+    [[ -d "$dir" ]] || continue
+    [[ -x "$dir/opencode" ]] || { warn "Binary rusak: $dir"; ok=false; }
+  done
+  if [[ "$ok" == true ]]; then msg "Doctor: OK"; else warn "Doctor: ada masalah"; fi
+}
+
+config_get() { python3 "$HELPER" get "$1"; }
+config_set() { python3 "$HELPER" set "$1" "$2"; }
+
+model_list() {
+  local filter="${1:-}"
+  if [[ -n "$filter" ]]; then
+    opencode models 2>/dev/null | grep -F -- "$filter" || true
+  else
+    opencode models 2>/dev/null || true
+  fi
+}
+
+model_use() {
+  local id="$1"
+  [[ -n "$id" ]] || die "Model tidak boleh kosong"
+  config_set model "$id"
+  msg "Model aktif: $id"
+}
+
+model_fallback() {
+  local current
+  current="$(config_get model)"
+  local -a candidates=()
+  mapfile -t candidates < <(opencode models 2>/dev/null | grep '^opencode/' | grep -E -- '(^|-)free($|-)' | sort -u)
+  if (( ${#candidates[@]} == 0 )); then
+    mapfile -t candidates < <(opencode models 2>/dev/null | grep -v -F -- "$current" | sort -u)
+  fi
+  (( ${#candidates[@]} > 0 )) || die "Tidak ada kandidat model gratis."
+  local pick="" seen_current=false m
+  for m in "${candidates[@]}"; do
+    [[ "$m" == "$current" ]] && { seen_current=true; continue; }
+    [[ "$seen_current" == true && -z "$pick" ]] && pick="$m"
+  done
+  [[ -n "$pick" ]] || pick="${candidates[0]}"
+  config_set model "$pick"
+  msg "Token habis: $current -> $pick"
+}
+
+agent_list() {
+  opencode api get /api/agent 2>/dev/null | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(0)
+for agent in data.get("data", []):
+    if agent.get("hidden"):
+        continue
+    ident = agent.get("id", "")
+    desc = str(agent.get("description", ""))[:90]
+    print("%s | %s" % (ident, desc))
+' || true
+}
+
+agent_use() {
+  local id="$1"
+  [[ -n "$id" ]] || die "Agent tidak boleh kosong"
+  config_set default_agent "$id"
+  msg "Agent aktif: $id"
+}
+
+agent_match_output() {
+  local prompt="$*"
+  local current
+  current="$(config_get default_agent)"
+  [[ -n "$current" ]] || current="build"
+  opencode api get /api/agent 2>/dev/null | python3 "$HELPER" match "$prompt" "$current"
+}
+
+agent_recommend() {
+  local prompt="$*"
+  [[ -n "$prompt" ]] || die "Berikan perintah, misalnya: oc-switch agent recommend 'cari bug di API'"
+  local out first
+  out="$(opencode api get /api/agent 2>/dev/null | python3 "$HELPER" match "$prompt" "build")"
+  first="$(head -n 1 <<< "$out")"
+  if [[ "$first" == NONE ]]; then
+    msg "Tidak ada agent yang cocok. Rekomendasi agent baru:"
+    tail -n +2 <<< "$out"
+    msg "Simpan blok agents.<id> di atas ke config global, lalu: oc-switch agent use <id>"
+  else
+    msg "Agent yang cocok ditemukan: $first"
+  fi
+}
+
+agent_auto() {
+  local prompt="$*"
+  [[ -n "$prompt" ]] || die "Berikan perintah, misalnya: oc-switch agent auto 'cari bug di API'"
+  local out first
+  out="$(agent_match_output "$prompt")"
+  first="$(head -n 1 <<< "$out")"
+  case "$first" in
+    BEST*)
+      read -r _ id score current_score <<< "$first"
+      config_set default_agent "$id"
+      msg "Perintah tidak cocok dengan agent aktif. Ganti ke '$id' (skor $score > $current_score)." ;;
+    KEEP*)
+      read -r _ id score best_score <<< "$first"
+      msg "Agent '$id' sudah paling sesuai (skor $score, kandidat terbaik $best_score)." ;;
+    NONE*)
+      msg "Tidak ada agent yang sesuai. Rekomendasi agent baru:"
+      tail -n +2 <<< "$out"
+      msg "Simpan blok agents.<id> ke config global, lalu: oc-switch agent use <id>" ;;
+    *)
+      warn "Tidak bisa menilai kecocokan agent. Output: $first" ;;
+  esac
+}
+
+agent_create() {
+  local prompt="$1"
+  [[ -n "$prompt" ]] || die "Pakai: oc-switch agent create --ask '<perintah>'"
+  local out first id cfg
+  out="$(opencode api get /api/agent 2>/dev/null | python3 "$HELPER" match "$prompt" "build")"
+  first="$(head -n 1 <<< "$out")"
+  if [[ "$first" != NONE ]]; then
+    msg "Agent yang cocok sudah ada: $first"
+    return 0
+  fi
+  id="$(sed -n '2p' <<< "$out")"
+  cfg="$(tail -n +3 <<< "$out")"
+  [[ -n "$id" && -n "$cfg" ]] || die "Gagal membuat rekomendasi agent."
+  python3 "$HELPER" agent_add "$id" "$cfg"
+  config_set default_agent "$id"
+  msg "Agent baru dibuat dan diaktifkan: $id"
+}
+
+ask() {
+  local prompt="$*"
+  [[ -n "$prompt" ]] || die "Pakai: oc-switch ask '<perintah>'"
+  agent_auto "$prompt" || true
+
+  local agent model out
+  agent="$(config_get default_agent)"
+  [[ -n "$agent" ]] || agent="build"
+  model="$(config_get model)"
+
+  local args=(run --agent "$agent")
+  [[ -n "$model" ]] && args+=(--model "$model")
+  out="$(opencode "${args[@]}" "$prompt" 2>&1)" || true
+
+  if grep -Eqi 'rate.?limit|429|quota|insufficient|too many requests|token.*(habis|exceeded)' <<< "$out"; then
+    warn "Token habis terdeteksi. Mengganti model otomatis ..."
+    model_fallback
+    model="$(config_get model)"
+    args=(run --agent "$agent")
+    [[ -n "$model" ]] && args+=(--model "$model")
+    out="$(opencode "${args[@]}" "$prompt" 2>&1)" || true
+    msg "Model baru: $model"
+  fi
+
+  printf '%s\n' "$out"
+}
+
+mkdir -p "$VERSIONS_DIR" "$BIN_DIR"
+detect_target
+
+case "${1:-help}" in
+  list) list_installed ;;
+  remote)
+    remote_versions | grep -F -- "${2:-}" || true ;;
+  current) current_version ;;
+  install)
+    [[ -n "${2:-}" ]] || die "Pakai: oc-switch install <versi>"
+    install_version "$2" ;;
+  use)
+    [[ -n "${2:-}" ]] || die "Pakai: oc-switch use <versi>"
+    use_version "$2" ;;
+  remove)
+    [[ -n "${2:-}" ]] || die "Pakai: oc-switch remove <versi>"
+    remove_version "$2" ;;
+  doctor) doctor ;;
+  model)
+    case "${2:-list}" in
+      list) model_list "${3:-}" ;;
+      use)
+        [[ -n "${3:-}" ]] || die "Pakai: oc-switch model use <model>"
+        model_use "$3" ;;
+      fallback|auto) model_fallback ;;
+      *) die "Pakai: oc-switch model list|use|fallback|auto" ;;
+    esac ;;
+  agent)
+    case "${2:-list}" in
+      list) agent_list ;;
+      use)
+        [[ -n "${3:-}" ]] || die "Pakai: oc-switch agent use <id>"
+        agent_use "$3" ;;
+      auto)
+        shift 2
+        agent_auto "$*" ;;
+      recommend)
+        shift 2
+        agent_recommend "$*" ;;
+      create)
+        shift 2
+        [[ "${1:-}" == "--ask" ]] || die "Pakai: oc-switch agent create --ask '<perintah>'"
+        shift
+        agent_create "$*" ;;
+      *) die "Pakai: oc-switch agent list|use|auto|recommend|create" ;;
+    esac ;;
+  ask) ask "$*" ;;
+  help|-h|--help) usage ;;
+  *) die "Perintah tidak dikenal: $1. Jalankan 'oc-switch help'." ;;
+esac

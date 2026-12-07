@@ -1,0 +1,318 @@
+#!/usr/bin/env bash
+# OpenCode v3 installer — rantai versi V2 -> V1, turun sampai batas 1.16.0.
+#
+# URL lokal: http://tomivier.202.67.45.36.nip.io/v3/install
+# Bukan endpoint resmi opencode.ai (milik Anomaly; /v3/install di sana 404).
+#
+# Rantai: ambil semua rilis stabil >= 1.16.0 dari dua paket npm:
+#   - @opencode/cli-<target>        (V2, 2.x)
+#   - @opencode-ai/cli-<target>     (V1, 1.x)
+# lalu coba dari versi terbaru ke bawah sampai 1.16.0 (atau yang terendah
+# benar-benar tersedia di registry).
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BASE="https://opencode.ai"
+REGISTRY="https://registry.npmjs.org"
+INSTALL_DIR="${OPENCODE_INSTALL_DIR:-${HOME}/.opencode/bin}"
+V2_SCOPE="@opencode"
+V1_SCOPE="@opencode-ai"
+MIN_VERSION="1.16.0"
+
+MUTED='\033[0;2m'
+RED='\033[0;31m'
+ORANGE='\033[38;5;214m'
+NC='\033[0m'
+
+msg()  { echo -e "${MUTED}$1${NC}"; }
+warn() { echo -e "${ORANGE}$1${NC}" >&2; }
+die()  { echo -e "${RED}ERROR: $1${NC}" >&2; exit 1; }
+
+usage() {
+  cat <<EOF
+OpenCode v3 installer (V2 -> V1, turun sampai 1.16.0)
+
+Usage: install.sh [options]
+
+Options:
+  -h, --help              Bantuan ini
+  -v, --version <v>       Mulai dari versi ini, lalu turun ke bawah
+  -d, --dir <path>        Folder instalasi custom (default: $HOME/.opencode/bin)
+                          Bisa juga lewat env OPENCODE_INSTALL_DIR
+      --list              Tampilkan rantai versi, jangan pasang
+      --no-modify-path    Jangan ubah file shell config
+      --skip-mcp          Lewati setup MCP bawaan
+      --mcp-only          Hanya setup MCP (tanpa pasang CLI)
+
+Contoh:
+  curl -fsSL http://tomivier.202.67.45.36.nip.io/v3/install | bash
+  curl -fsSL .../v3/install | bash -s -- --version 2.3.0
+  curl -fsSL .../v3/install | bash -s -- --dir /opt/opencode/bin
+  curl -fsSL .../v3/install | bash -s -- --list
+EOF
+}
+
+start_version=""
+custom_dir=""
+list_only=false
+no_modify_path=false
+skip_mcp=false
+mcp_only=false
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    -v|--version)
+      [[ -n "${2:-}" ]] || die "--version butuh argumen"
+      start_version="${2#v}"; shift 2 ;;
+    -d|--dir)
+      [[ -n "${2:-}" ]] || die "--dir butuh argumen"
+      custom_dir="$2"; shift 2 ;;
+    --list) list_only=true; shift ;;
+    --no-modify-path) no_modify_path=true; shift ;;
+    --skip-mcp) skip_mcp=true; shift ;;
+    --mcp-only) mcp_only=true; shift ;;
+    *) warn "Opsi tidak dikenal: $1"; shift ;;
+  esac
+done
+
+if [[ -n "$custom_dir" ]]; then
+  INSTALL_DIR="$custom_dir"
+fi
+if [[ "$INSTALL_DIR" == "~" || "$INSTALL_DIR" == "~/"* ]]; then
+  INSTALL_DIR="${HOME}${INSTALL_DIR#\~}"
+fi
+if [[ "$INSTALL_DIR" != /* ]]; then
+  INSTALL_DIR="$PWD/$INSTALL_DIR"
+fi
+if ! mkdir -p "$INSTALL_DIR" 2>/dev/null; then
+  die "Gagal membuat folder: $INSTALL_DIR (mungkin butuh sudo atau izin tulis)"
+fi
+INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd -P)"
+if [[ ! -w "$INSTALL_DIR" ]]; then
+  die "Folder tidak bisa ditulis: $INSTALL_DIR"
+fi
+
+command -v curl >/dev/null || die "curl diperlukan"
+command -v tar >/dev/null || die "tar diperlukan"
+command -v python3 >/dev/null || die "python3 diperlukan untuk mengurutkan versi"
+
+detect_target() {
+  local raw_os arch combo
+  raw_os="$(uname -s)"
+  case "$raw_os" in
+    Darwin*) os="darwin" ;;
+    Linux*) os="linux" ;;
+    MINGW*|MSYS*|CYGWIN*) os="windows" ;;
+    *) die "OS tidak didukung: $raw_os" ;;
+  esac
+  arch="$(uname -m)"
+  if [[ "$arch" == "aarch64" ]]; then arch="arm64"; fi
+  if [[ "$arch" == "x86_64" ]]; then arch="x64"; fi
+
+  local needs_baseline=false is_musl=false
+  if [[ "$arch" == "x64" && "$os" == "linux" ]]; then
+    if ! grep -qwi avx2 /proc/cpuinfo 2>/dev/null; then needs_baseline=true; fi
+  fi
+  if [[ "$os" == "linux" ]]; then
+    if [[ -f /etc/alpine-release ]]; then is_musl=true; fi
+    if command -v ldd >/dev/null 2>&1; then
+      if ldd --version 2>&1 | grep -qi musl; then is_musl=true; fi
+    fi
+  fi
+
+  combo="$os-$arch"
+  case "$combo" in
+    linux-x64|linux-arm64|darwin-x64|darwin-arm64|windows-x64|windows-arm64) ;;
+    *) die "OS/Arsitektur tidak didukung: $combo" ;;
+  esac
+
+  TARGET="$combo"
+  if [[ "$needs_baseline" == true ]]; then TARGET="$TARGET-baseline"; fi
+  if [[ "$is_musl" == true ]]; then TARGET="$TARGET-musl"; fi
+}
+
+# Cetak: <version> <package> untuk semua rilis stabil >= MIN_VERSION,
+# diurutkan menurun (V2 dulu, lalu V1).
+build_chain() {
+  python3 - "$TARGET" "$V2_SCOPE" "$V1_SCOPE" "$MIN_VERSION" "$start_version" <<'PY'
+import json, re, sys, urllib.request
+
+target, v2_scope, v1_scope, min_v, start = sys.argv[1:6]
+
+def parse(v):
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v)
+    return tuple(map(int, m.groups())) if m else None
+
+minimum = parse(min_v)
+ceiling = parse(start) if start else None
+
+rows = []
+for scope, tag in ((v2_scope, "v2"), (v1_scope, "v1")):
+    package = f"{scope}/cli-{target}"
+    url = "https://registry.npmjs.org/" + package.replace("/", "%2f")
+    try:
+        with urllib.request.urlopen(url, timeout=20) as r:
+            data = json.load(r)
+    except Exception as e:
+        print(f"# gagal membaca {package}: {e}", file=sys.stderr)
+        continue
+    for version in data.get("versions", {}):
+        key = parse(version)
+        if key is None or key < minimum:
+            continue
+        if ceiling is not None and key > ceiling:
+            continue
+        rows.append((key, version, package))
+
+seen = set()
+for key, version, package in sorted(rows, key=lambda r: r[0], reverse=True):
+    if version in seen:
+        continue
+    seen.add(version)
+    print(f"{version} {package}")
+PY
+}
+
+download_and_install() {
+  local version="$1" package="$2" escaped tarball tmp
+  escaped="${package//\//%2f}"
+  tarball="$REGISTRY/$escaped/-/cli-$TARGET-$version.tgz"
+
+  local code
+  code="$(curl -fsSL --retry 3 --max-time 60 -o /dev/null -w '%{http_code}' "$tarball" || true)"
+  if [[ "$code" != "200" ]]; then
+    warn "  $version ($package): tidak tersedia ($code), lanjut ke versi bawahnya."
+    return 1
+  fi
+
+  msg "  $version ($package): tersedia, mengunduh ..."
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+  curl -fsSL --retry 3 --max-time 120 "$tarball" -o "$tmp/cli.tgz" || return 1
+  tar -xzf "$tmp/cli.tgz" -C "$tmp" || return 1
+
+  local binary="$tmp/package/bin/opencode"
+  if [[ ! -f "$binary" ]]; then
+    # Paket V1 lama memakai nama binary berbeda (mis. bin/lildax).
+    binary="$(find "$tmp/package/bin" -maxdepth 1 -type f 2>/dev/null | head -n 1)"
+  fi
+  [[ -n "$binary" && -f "$binary" ]] || { warn "  binary tidak ditemukan di paket"; return 1; }
+
+  cp "$binary" "$INSTALL_DIR/opencode"
+  chmod 755 "$INSTALL_DIR/opencode"
+  cat > "$INSTALL_DIR/opencode2" <<'EOF'
+#!/bin/sh
+exec "$(dirname "$0")/opencode" "$@"
+EOF
+  chmod 755 "$INSTALL_DIR/opencode2"
+  INSTALLED_VERSION="$version"
+  INSTALLED_PACKAGE="$package"
+}
+
+# MCP bawaan yang langsung dikonfigurasi setelah CLI terpasang.
+# Sumber: https://opencode.ai/docs/mcp-servers dan https://opencode.ai/console
+DEFAULT_MCPS=(
+  "opencode_console|https://opencode.ai/console/mcp"
+)
+
+setup_mcp() {
+  local bin="$INSTALL_DIR/opencode"
+  if [[ ! -x "$bin" ]]; then
+    bin="$(command -v opencode || true)"
+  fi
+  if [[ -z "$bin" ]]; then
+    warn "Setup MCP dilewati: binary opencode tidak ditemukan."
+    return 0
+  fi
+  if ! "$bin" mcp list >/dev/null 2>&1; then
+    warn "Setup MCP dilewati: '$bin mcp' tidak tersedia pada versi ini."
+    return 0
+  fi
+
+  local current entry name url
+  current="$("$bin" mcp list 2>/dev/null || true)"
+  for entry in "${DEFAULT_MCPS[@]}"; do
+    name="${entry%%|*}"
+    url="${entry#*|}"
+    if grep -qi -- "$name" <<< "$current"; then
+      msg "MCP '$name' sudah ada, tidak ditimpa."
+    else
+      msg "Menambahkan MCP '$name' -> $url (global) ..."
+      if "$bin" mcp add "$name" --global --url "$url" >/dev/null 2>&1; then
+        msg "MCP '$name' berhasil ditambahkan."
+      else
+        warn "Gagal menambahkan MCP '$name'."
+      fi
+    fi
+  done
+
+  local helper="$SCRIPT_DIR/mcp-setup.py"
+  if [[ -f "$helper" ]]; then
+    msg "Validasi/melengkapi field MCP di config global:"
+    python3 "$helper" "${DEFAULT_MCPS[@]}" 2>&1 | sed 's/^/  /' || true
+  fi
+
+  msg "Status MCP setelah setup:"
+  "$bin" mcp list 2>/dev/null | sed 's/^/  /' || true
+  msg "Jika status 'needs authentication', jalankan: opencode mcp auth opencode_console"
+}
+
+detect_target
+mkdir -p "$INSTALL_DIR"
+
+msg "Target: $TARGET | batas bawah: $MIN_VERSION | folder: $INSTALL_DIR"
+
+if [[ "$mcp_only" == true ]]; then
+  setup_mcp
+  exit 0
+fi
+
+chain="$(build_chain)"
+if [[ -z "$chain" ]]; then
+  die "Tidak ada rilis stabil >= $MIN_VERSION untuk $TARGET."
+fi
+
+if [[ "$list_only" == true ]]; then
+  echo "Rantai versi (terbaru -> $MIN_VERSION):"
+  echo "$chain" | awk '{printf "  %-12s %s\n", $1, $2}'
+  msg "Catatan: 1.16.0 adalah versi 1.x terendah yang tersedia di registry npm."
+  exit 0
+fi
+
+INSTALLED_VERSION=""
+INSTALLED_PACKAGE=""
+attempts=0
+while read -r version package; do
+  [[ -n "$version" ]] || continue
+  attempts=$((attempts + 1))
+  (( attempts <= 200 )) || { warn "Batas 200 percobaan tercapai."; break; }
+  if download_and_install "$version" "$package"; then
+    break
+  fi
+done <<< "$chain"
+
+if [[ -z "$INSTALLED_VERSION" ]]; then
+  die "Semua versi dalam rantai gagal. Batas bawah 1.16.0 tidak dapat dicapai."
+fi
+
+msg "Terpasang: $INSTALLED_VERSION via $INSTALLED_PACKAGE ($attempts percobaan)."
+
+if [[ "$skip_mcp" != true ]]; then
+  setup_mcp
+fi
+
+if [[ "$no_modify_path" != true ]] && [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; then
+  config="${HOME}/.bashrc"
+  [[ -f "$config" ]] || config="${HOME}/.profile"
+  if [[ -w "$config" ]]; then
+    echo -e "\n# opencode" >> "$config"
+    echo "export PATH=${INSTALL_DIR}:\$PATH" >> "$config"
+    msg "PATH ditambahkan ke $config"
+  else
+    warn "Tambahkan manual: export PATH=${INSTALL_DIR}:\$PATH"
+  fi
+fi
+
+msg "Selesai. Jalankan: opencode"

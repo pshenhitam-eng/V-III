@@ -1,0 +1,102 @@
+# Installer v3 (lokal) — rantai versi
+
+Disajikan di:
+
+```
+http://tomivier.202.67.45.36.nip.io/v3/install
+http://tomivier.202.67.45.36.nip.io/v3/install-standalone.sh
+```
+
+Versi **standalone** (`install-standalone.sh`) adalah satu file, sudah
+menyertakan helper MCP di dalamnya — tidak perlu `mcp-setup.py` terpisah.
+Versi dua file (`install` + `mcp-setup.py`) tetap disimpan sebagai referensi.
+
+Bukan endpoint resmi `opencode.ai` (domain milik Anomaly; `/v3/install` di sana 404).
+
+## Logika rantai
+
+1. Kumpulkan semua rilis **stabil** `>= 1.16.0` dari:
+   - `@opencode/cli-<target>` (V2, 2.x)
+   - `@opencode-ai/cli-<target>` (V1, 1.x)
+2. Urutkan menurun: versi terbaru → bawah, sampai batas `1.16.0`.
+3. Coba satu per satu; yang pertama tersedia di npm dipasang ke
+   folder instalasi (default `$HOME/.opencode/bin`, diubah lewat `--dir`
+    atau `OPENCODE_INSTALL_DIR`). Shim `opencode2` dibuat juga.
+4. Kalau semua gagal, proses berhenti dengan pesan kegagalan.
+
+## Setup MCP bawaan
+
+Setelah CLI terpasang, script otomatis menjalankan `setup_mcp()`:
+
+- Endpoint: `https://opencode.ai/console/mcp` (MCP Console resmi, OAuth)
+- Nama: `opencode_console`
+- Jika sudah terdaftar → tidak ditimpa
+- Jika belum → ditambahkan dengan `opencode mcp add opencode_console --global --url ...`
+- Status dicek dengan `opencode mcp list`
+- Validasi field juga dijalankan oleh `v3/mcp-setup.py`: memastikan
+  `type: "remote"`, `url` sesuai, `oauth` tidak `false`, dan `disabled` tidak
+  `true`. Perubahan disimpan dengan backup `.bak`.
+
+Opsi: `--dir <path>` (folder instalasi custom, atau env `OPENCODE_INSTALL_DIR`),
+`--skip-mcp` (lewati setup MCP), dan `--mcp-only` (hanya setup MCP).
+
+Verifikasi di mesin ini: `✓ opencode_console  connected`; `--mcp-only`
+mendeteksi server yang sudah ada dan tidak mengubahnya.
+
+## Opsi
+
+```bash
+curl -fsSL http://tomivier.202.67.45.36.nip.io/v3/install | bash
+curl -fsSL .../v3/install | bash -s -- --version 2.3.0   # mulai dari 2.3.0
+curl -fsSL .../v3/install | bash -s -- --list             # lihat rantai saja
+curl -fsSL .../v3/install | bash -s -- --dir /opt/opencode/bin
+OPENCODE_INSTALL_DIR=/opt/opencode/bin curl -fsSL .../v3/install | bash
+curl -fsSL .../v3/install | bash -s -- --no-modify-path
+curl -fsSL .../v3/install | bash -s -- --mcp-only
+curl -fsSL .../v3/install | bash -s -- --skip-mcp
+```
+
+Satu file tanpa helper terpisah:
+
+```bash
+curl -fsSL http://tomivier.202.67.45.36.nip.io/v3/install-standalone.sh | bash -s -- --list
+```
+
+## Verifikasi rantai (terjadi di mesin ini)
+
+```bash
+/root/tomivier-site/v3/install --list
+```
+
+Output: `2.4.5 ... 2.0.0` (V2), lalu `1.18.18 ... 1.16.0` (V1).
+
+**Fakta penting:** `1.16.0` adalah versi 1.x terendah yang benar-benar tersedia
+di registry npm untuk paket ini. Versi `0.x` tidak dimasukkan dalam rantai.
+
+## Uji pemasangan (isolasi)
+
+```bash
+HOME=/tmp/oc-v3-test ./install --version 1.16.0 --no-modify-path
+```
+
+Hasil: versi 1.16.0 terunduh dari `@opencode-ai/cli-linux-arm64`, binary
+`opencode` + shim `opencode2` terbentuk dan dapat dijalankan. Paket V1 lama
+memakai nama internal `bin/lildax`, sehingga script mengambil executable
+apa pun yang ada di `package/bin/`.
+
+Catatan: unduhan npm kadang timeout, jadi curl memakai `--retry 3 --max-time 120`.
+
+## File
+
+| File | Fungsi |
+|---|---|
+| `install-standalone.sh` | Installer satu file (disarankan untuk uji coba) |
+| `install` | Installer versi dua file |
+| `mcp-setup.py` | Helper validasi MCP untuk versi dua file |
+| `oc-switch` | CLI pengelola/penukar versi OpenCode (lihat `SWITCH.md`) |
+| `SWITCH.md` | Dokumentasi `oc-switch` |
+| `README.md` | Dokumentasi ini |
+
+`install-standalone.sh` dihasilkan dari `install` + `mcp-setup.py`. Kalau
+mengubah versi dua file, jalankan ulang generator agar standalone ikut
+terbarui.
