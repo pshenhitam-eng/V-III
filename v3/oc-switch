@@ -21,7 +21,7 @@ trap 'rm -f "$HELPER"' EXIT
 cat > "$HELPER" <<'PY'
 #!/usr/bin/env python3
 # Helper konfigurasi + pencocokan agen untuk oc-switch.
-import json, os, re, sys
+import json, os, re, shutil, sys
 from pathlib import Path
 
 SCHEMA = "https://opencode.ai/config.json"
@@ -69,26 +69,33 @@ def strip_comments(text):
                 i += 1
             i += 2
             continue
+        if ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
         out.append(ch)
         i += 1
-    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+    return "".join(out)
 
 
 def load():
     path = config_path()
     if not path.exists():
-        return path, {"$schema": SCHEMA}
+        return path, {"$schema": SCHEMA}, None
     try:
-        return path, json.loads(strip_comments(path.read_text(encoding="utf-8")))
-    except Exception:
-        return path, {"$schema": SCHEMA}
+        return path, json.loads(strip_comments(path.read_text(encoding="utf-8"))), None
+    except Exception as e:
+        return path, None, e
 
 
 def save(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         backup = path.with_suffix(path.suffix + ".bak")
-        backup.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+        shutil.copy2(path, backup)
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
@@ -135,7 +142,12 @@ def suggest(prompt, model):
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    path, data = load()
+    path, data, err = load()
+    if err is not None:
+        print(f"Config {path} tidak bisa diparse: {err}", file=sys.stderr)
+        if cmd in ("set", "agent_add"):
+            return 2
+    data = data or {}
 
     if cmd == "get":
         print(data.get(sys.argv[2], ""))
@@ -309,11 +321,17 @@ rows = []
 for scope in ("@opencode", "@opencode-ai"):
     package = f"{scope}/cli-{target}"
     url = "https://registry.npmjs.org/" + package.replace("/", "%2f")
-    try:
-        with urllib.request.urlopen(url, timeout=20) as r:
-            data = json.load(r)
-    except Exception as e:
-        print(f"# gagal membaca {package}: {e}", file=sys.stderr)
+    data = None
+    err = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=20) as r:
+                data = json.load(r)
+            break
+        except Exception as e:
+            err = e
+    if data is None:
+        print(f"# gagal membaca {package}: {err}", file=sys.stderr)
         continue
     for version in data.get("versions", {}):
         key = parse(version)
@@ -339,10 +357,12 @@ install_version() {
   version="${version#v}"
   if [[ "$version" == 3.* ]]; then
     msg "Rilis 3.x belum tersedia; alias ke rilis terbaru yang tersedia."
-    version="$(remote_versions | head -n 1)"
+    version="$(remote_versions | head -n 1 || true)"
     [[ -n "$version" ]] || die "Gagal menentukan rilis terbaru."
   fi
-  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Format versi tidak valid: $version"
+  require_version "$version"
+  command -v curl >/dev/null 2>&1 || die "'curl' diperlukan"
+  command -v tar >/dev/null 2>&1 || die "'tar' diperlukan"
   if [[ -x "$VERSIONS_DIR/$version/opencode" ]]; then
     msg "Versi $version sudah terpasang."
     return 0
@@ -351,24 +371,27 @@ install_version() {
   local tmp escaped package code tarball found=false
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' RETURN
+  fail() { rm -rf "$tmp"; die "$1"; }
   while read -r package; do
     escaped="${package//\//%2f}"
     tarball="$REGISTRY/$escaped/-/cli-$TARGET-$version.tgz"
     code="$(curl -fsSL --retry 3 --max-time 60 -o /dev/null -w '%{http_code}' "$tarball" || true)"
     [[ "$code" == "200" ]] || continue
     msg "Mengunduh $package@$version ..."
-    curl -fsSL --retry 3 --max-time 120 "$tarball" -o "$tmp/cli.tgz" || die "Gagal mengunduh $tarball"
-    tar -xzf "$tmp/cli.tgz" -C "$tmp" || die "Gagal mengekstrak"
+    curl -fsSL --retry 3 --max-time 120 "$tarball" -o "$tmp/cli.tgz" || fail "Gagal mengunduh $tarball"
+    tar -xzf "$tmp/cli.tgz" -C "$tmp" || fail "Gagal mengekstrak"
     local binary="$tmp/package/bin/opencode"
     if [[ ! -f "$binary" ]]; then
-      binary="$(find "$tmp/package/bin" -maxdepth 1 -type f 2>/dev/null | head -n 1)"
+      binary="$(find "$tmp/package/bin" -maxdepth 1 -type f -perm -u+x 2>/dev/null | head -n 1 || true)"
+      [[ -n "$binary" ]] || binary="$(find "$tmp/package/bin" -maxdepth 1 -type f 2>/dev/null | head -n 1 || true)"
     fi
-    [[ -n "$binary" && -f "$binary" ]] || die "Binary tidak ditemukan di paket"
+    [[ -n "$binary" && -f "$binary" ]] || fail "Binary tidak ditemukan di paket"
     mkdir -p "$VERSIONS_DIR/$version"
-    cp "$binary" "$VERSIONS_DIR/$version/opencode"
-    chmod 755 "$VERSIONS_DIR/$version/opencode"
+    cp "$binary" "$VERSIONS_DIR/$version/opencode.new" || fail "Gagal menyalin binary"
+    chmod 755 "$VERSIONS_DIR/$version/opencode.new" || fail "Gagal mengatur izin binary"
     echo "$package" > "$VERSIONS_DIR/$version/.package"
     echo "$TARGET" > "$VERSIONS_DIR/$version/.target"
+    mv -f "$VERSIONS_DIR/$version/opencode.new" "$VERSIONS_DIR/$version/opencode" || fail "Gagal mengaktifkan binary"
     msg "Terpasang: $version ($package)"
     found=true
     break

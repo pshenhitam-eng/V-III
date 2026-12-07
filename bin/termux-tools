@@ -5,6 +5,7 @@
 set -euo pipefail
 
 BASE_URL="https://github.com/pshenhitam-eng/opencode-v3-switch/raw/refs/heads/master"
+API_BASE="https://api.github.com/repos/pshenhitam-eng/opencode-v3-switch/contents"
 TOOLS_HOME="${TERMUX_TOOLS_HOME:-$HOME/.termux-tools}"
 TERMUX_BIN="${TERMUX_TOOLS_BIN:-/data/data/com.termux/files/usr/bin}"
 LOCAL_BIN="${TERMUX_TOOLS_LOCAL_BIN:-/usr/local/bin}"
@@ -27,6 +28,7 @@ Usage: termux-tools <perintah>
 Perintah:
   install     Unduh + pasang CLI ke $TERMUX_BIN
   update      Alias install (timpa versi lama)
+  cache       Hanya segarkan cache installer, tanpa ubah symlink
   status      Tampilkan file & symlink terpasang
   uninstall   Kembalikan pkg asli dan hapus symlink
   help        Bantuan ini
@@ -61,11 +63,21 @@ backup_pkg() {
   fi
 }
 
+decode_api() {
+  python3 -c '
+import base64, json, sys
+data = json.load(sys.stdin)
+sys.stdout.write(base64.b64decode(data["content"]).decode("utf-8"))
+'
+}
+
 download_file() {
   local remote="$1" name="$2" tmp
   tmp="$TOOLS_HOME/$name.tmp"
   msg "Mengunduh $name ..."
-  curl -fsSL "$BASE_URL/$remote" -o "$tmp" || die "Gagal mengunduh $name"
+  if ! curl -fsSL "$API_BASE/$remote" 2>/dev/null | decode_api > "$tmp"; then
+    curl -fsSL "$BASE_URL/$remote" -o "$tmp" || die "Gagal mengunduh $name"
+  fi
   bash -n "$tmp" || die "Script $name tidak valid, instalasi dibatalkan"
   mv -f "$tmp" "$TOOLS_HOME/$name"
   chmod 755 "$TOOLS_HOME/$name"
@@ -142,8 +154,20 @@ do_uninstall() {
   msg "Selesai. File di $TOOLS_HOME tidak dihapus."
 }
 
+do_cache() {
+  mkdir -p "$TOOLS_HOME"
+  local entry remote name
+  for entry in "${cache_files[@]}"; do
+    remote="${entry%%|*}"
+    name="${entry#*|}"
+    download_file "$remote" "$name"
+  done
+  msg "Cache diperbarui di $TOOLS_HOME"
+}
+
 case "${1:-help}" in
   install|update) do_install ;;
+  cache) do_cache ;;
   status) do_status ;;
   uninstall) do_uninstall ;;
   help|-h|--help) usage ;;

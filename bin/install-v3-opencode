@@ -4,6 +4,7 @@
 
 set -euo pipefail
 
+API="https://api.github.com/repos/pshenhitam-eng/opencode-v3-switch/contents/v3/install-standalone.sh"
 URL="https://github.com/pshenhitam-eng/opencode-v3-switch/raw/refs/heads/master/v3/install-standalone.sh"
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
@@ -26,5 +27,10 @@ fi
 CACHE="${TERMUX_TOOLS_HOME:-$HOME/.termux-tools}/install-standalone.sh"
 if [[ -f "$CACHE" ]]; then
   exec bash "$CACHE" "$@"
+fi
+if curl -fsSL "$API" 2>/dev/null \
+    | python3 -c 'import json,sys,base64; sys.stdout.write(base64.b64decode(json.load(sys.stdin)["content"]).decode())' \
+    | bash -s -- "$@"; then
+  exit 0
 fi
 curl -fsSL "$URL" | bash -s -- "$@"

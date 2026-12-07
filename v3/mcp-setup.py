@@ -8,6 +8,7 @@ Backup disimpan dengan suffix .bak sebelum perubahan.
 import json
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -47,11 +48,16 @@ def strip_jsonc(text: str) -> str:
                 i += 1
             i += 2
             continue
+        if ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
         out.append(ch)
         i += 1
-    cleaned = "".join(out)
-    cleaned = re.sub(r",(\s*[}\]])", r"\1", cleaned)
-    return cleaned
+    return "".join(out)
 
 
 def config_path() -> Path | None:
@@ -70,8 +76,12 @@ def main() -> int:
     entries = []
     for arg in sys.argv[1:]:
         if "|" not in arg:
+            print(f"Argumen diabaikan (format harus nama|url): {arg}", file=sys.stderr)
             continue
         name, url = arg.split("|", 1)
+        if not name or not url:
+            print(f"Argumen diabaikan (nama/url kosong): {arg}", file=sys.stderr)
+            continue
         entries.append((name, url))
     if not entries:
         print("Tidak ada entri MCP yang diberikan.", file=sys.stderr)
@@ -94,8 +104,18 @@ def main() -> int:
         return 0
 
     data.setdefault("$schema", SCHEMA)
-    mcp = data.setdefault("mcp", {})
-    servers = mcp.setdefault("servers", {})
+    mcp = data.get("mcp")
+    if not isinstance(mcp, dict):
+        if mcp is not None:
+            print("Field 'mcp' bukan objek; diganti objek kosong.", file=sys.stderr)
+        mcp = {}
+        data["mcp"] = mcp
+    servers = mcp.get("servers")
+    if not isinstance(servers, dict):
+        if servers is not None:
+            print("Field 'mcp.servers' bukan objek; diganti objek kosong.", file=sys.stderr)
+        servers = {}
+        mcp["servers"] = servers
 
     changed = False
     for name, url in entries:
@@ -133,7 +153,7 @@ def main() -> int:
 
     if changed:
         backup = path.with_suffix(path.suffix + ".bak")
-        backup.write_text(raw, encoding="utf-8")
+        shutil.copy2(path, backup)
         path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"Config diperbarui. Backup: {backup}")
 
