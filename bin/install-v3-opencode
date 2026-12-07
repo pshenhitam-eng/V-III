@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# install-v3-opencode — wrapper satu perintah untuk installer v3.
+# Repo: https://github.com/pshenhitam-eng/opencode-v3-switch
+
+set -euo pipefail
+
+URL="https://github.com/pshenhitam-eng/opencode-v3-switch/raw/refs/heads/master/v3/install-standalone.sh"
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  cat <<EOF
+install-v3-opencode — pasang/cek rantai OpenCode v3 (V2 -> V1)
+
+Usage:
+  install-v3-opencode [argumen installer]
+
+Contoh:
+  install-v3-opencode --list
+  install-v3-opencode --dir /opt/opencode/bin
+  install-v3-opencode --version 1.16.0 --no-modify-path
+
+Sumber: $URL
+EOF
+  exit 0
+fi
+
+curl -fsSL "$URL" | bash -s -- "$@"

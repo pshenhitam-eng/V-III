@@ -43,6 +43,18 @@ Opsi: `--dir <path>` (folder instalasi custom, atau env `OPENCODE_INSTALL_DIR`),
 Verifikasi di mesin ini: `✓ opencode_console  connected`; `--mcp-only`
 mendeteksi server yang sudah ada dan tidak mengubahnya.
 
+## CLI wrapper
+
+Satu perintah tanpa mengetik URL panjang:
+
+```bash
+install-v3-opencode --list
+install-v3-opencode --dir /opt/opencode/bin
+install-v3-opencode --version 1.16.0 --no-modify-path
+```
+
+File: `bin/install-v3-opencode` (symlink di `/usr/local/bin`).
+
 ## Opsi
 
 ```bash
@@ -93,6 +105,7 @@ Catatan: unduhan npm kadang timeout, jadi curl memakai `--retry 3 --max-time 120
 | `install-standalone.sh` | Installer satu file (disarankan untuk uji coba) |
 | `install` | Installer versi dua file |
 | `mcp-setup.py` | Helper validasi MCP untuk versi dua file |
+| `install-v3-opencode` | Wrapper curl|bash satu perintah (`bin/`) |
 | `oc-switch` | CLI pengelola/penukar versi OpenCode (lihat `SWITCH.md`) |
 | `SWITCH.md` | Dokumentasi `oc-switch` |
 | `README.md` | Dokumentasi ini |
