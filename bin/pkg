@@ -19,6 +19,15 @@ find_real_pkg() {
   return 1
 }
 
+if [[ "${1:-}" == "install" && "${2:-}" == "termux-tools" ]]; then
+  shift 2
+  extra=()
+  for arg in "$@"; do
+    [[ "$arg" == "--" ]] || extra+=("$arg")
+  done
+  exec termux-tools install "${extra[@]}"
+fi
+
 if [[ "${1:-}" == "install" && "${2:-}" == "opencodev3" ]]; then
   shift 2
   extra=()

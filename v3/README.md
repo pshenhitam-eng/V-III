@@ -72,6 +72,18 @@ tidak tersedia. Folder default: `$HOME/.opencode/bin`, bisa diubah lewat
 `OPENCODEV3_DIR`. Argumen tambahan setelah `opencodev3` diteruskan, misalnya
 `pkg install opencodev3 --skip-mcp --no-modify-path`.
 
+Kumpulan CLI juga bisa dipasang lewat:
+
+```bash
+pkg install termux-tools
+termux-tools status
+termux-tools update
+termux-tools uninstall
+```
+
+`termux-tools` mengunduh `pkg`, `install-v3-opencode`, dan `oc-switch` dari
+repo ke `$HOME/.termux-tools`, lalu membuat symlink di bin Termux.
+
 Untuk mengembalikan `pkg` asli:
 ```bash
 mv /data/data/com.termux/files/usr/bin/pkg.real \
@@ -129,7 +141,8 @@ Catatan: unduhan npm kadang timeout, jadi curl memakai `--retry 3 --max-time 120
 | `install` | Installer versi dua file |
 | `mcp-setup.py` | Helper validasi MCP untuk versi dua file |
 | `install-v3-opencode` | Wrapper curl|bash satu perintah (`bin/`) |
-| `pkg` | Wrapper `pkg install opencodev3` untuk Termux (`bin/`) |
+| `pkg` | Wrapper `pkg install opencodev3|termux-tools` (`bin/`) |
+| `termux-tools` | Installer kumpulan CLI Termux (`bin/`) |
 | `oc-switch` | CLI pengelola/penukar versi OpenCode (lihat `SWITCH.md`) |
 | `SWITCH.md` | Dokumentasi `oc-switch` |
 | `README.md` | Dokumentasi ini |

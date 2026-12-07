@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# termux-tools — pasang/perbarui kumpulan CLI OpenCodev3 di Termux.
+# Repo: https://github.com/pshenhitam-eng/opencode-v3-switch
+
+set -euo pipefail
+
+BASE_URL="https://github.com/pshenhitam-eng/opencode-v3-switch/raw/refs/heads/master"
+TOOLS_HOME="${TERMUX_TOOLS_HOME:-$HOME/.termux-tools}"
+TERMUX_BIN="${TERMUX_TOOLS_BIN:-/data/data/com.termux/files/usr/bin}"
+LOCAL_BIN="${TERMUX_TOOLS_LOCAL_BIN:-/usr/local/bin}"
+
+MUTED='\033[0;2m'
+RED='\033[0;31m'
+ORANGE='\033[38;5;214m'
+NC='\033[0m'
+
+msg()  { echo -e "${MUTED}$1${NC}"; }
+warn() { echo -e "${ORANGE}$1${NC}" >&2; }
+die()  { echo -e "${RED}ERROR: $1${NC}" >&2; exit 1; }
+
+usage() {
+  cat <<EOF
+termux-tools — kelola CLI OpenCodev3 di Termux
+
+Usage: termux-tools <perintah>
+
+Perintah:
+  install     Unduh + pasang CLI ke $TERMUX_BIN
+  update      Alias install (timpa versi lama)
+  status      Tampilkan file & symlink terpasang
+  uninstall   Kembalikan pkg asli dan hapus symlink
+  help        Bantuan ini
+
+Environment:
+  TERMUX_TOOLS_HOME  Folder penyimpanan (default: \$HOME/.termux-tools)
+  TERMUX_TOOLS_BIN   Folder bin Termux
+  TERMUX_TOOLS_LOCAL_BIN  Folder bin tambahan (default: /usr/local/bin)
+
+CLI yang dipasang:
+  pkg, install-v3-opencode, oc-switch
+EOF
+}
+
+# path relatif di repo -> nama file lokal
+files=(
+  "bin/pkg|pkg"
+  "bin/install-v3-opencode|install-v3-opencode"
+  "v3/oc-switch|oc-switch"
+)
+
+backup_pkg() {
+  if [[ -f "$TERMUX_BIN/pkg" && ! -e "$TERMUX_BIN/pkg.real" && ! -L "$TERMUX_BIN/pkg" ]]; then
+    mv "$TERMUX_BIN/pkg" "$TERMUX_BIN/pkg.real"
+    msg "pkg asli disimpan sebagai pkg.real"
+  fi
+}
+
+do_install() {
+  command -v curl >/dev/null || die "curl diperlukan"
+  mkdir -p "$TOOLS_HOME" "$TERMUX_BIN"
+
+  local entry remote name
+  for entry in "${files[@]}"; do
+    remote="${entry%%|*}"
+    name="${entry#*|}"
+    msg "Mengunduh $name ..."
+    curl -fsSL "$BASE_URL/$remote" -o "$TOOLS_HOME/$name" || die "Gagal mengunduh $name"
+    chmod 755 "$TOOLS_HOME/$name"
+  done
+
+  backup_pkg
+
+  local name target dir
+  for entry in "${files[@]}"; do
+    name="${entry#*|}"
+    for dir in "$TERMUX_BIN" "$LOCAL_BIN"; do
+      [[ -d "$dir" ]] || continue
+      target="$dir/$name"
+      if [[ "$name" == "pkg" && -f "$target" && ! -L "$target" && "$target" != "$TOOLS_HOME/pkg" ]]; then
+        continue
+      fi
+      ln -sfn "$TOOLS_HOME/$name" "$target"
+    done
+  done
+
+  msg "Terpasang di $TOOLS_HOME"
+  "$TOOLS_HOME/oc-switch" help >/dev/null 2>&1 && msg "oc-switch: OK" || warn "oc-switch gagal dimuat"
+}
+
+do_status() {
+  msg "Tools home : $TOOLS_HOME"
+  msg "Termux bin : $TERMUX_BIN"
+  msg "Local bin  : $LOCAL_BIN"
+  local entry name target
+  for entry in "${files[@]}"; do
+    name="${entry#*|}"
+    target="$TOOLS_HOME/$name"
+    if [[ -x "$target" ]]; then
+      msg "  $name: $(head -n 2 "$target" | tail -n 1 | cut -c1-60)"
+    else
+      warn "  $name: tidak ditemukan"
+    fi
+    for dir in "$TERMUX_BIN" "$LOCAL_BIN"; do
+      [[ -L "$dir/$name" ]] && msg "    -> $dir/$name"
+    done
+  done
+  [[ -e "$TERMUX_BIN/pkg.real" ]] && msg "pkg.real ada (pkg asli tersimpan)" || warn "pkg.real tidak ada"
+}
+
+do_uninstall() {
+  local entry name dir
+  for entry in "${files[@]}"; do
+    name="${entry#*|}"
+    for dir in "$TERMUX_BIN" "$LOCAL_BIN"; do
+      if [[ -L "$dir/$name" && "$(readlink -f "$dir/$name")" == "$TOOLS_HOME/$name" ]]; then
+        rm -f "$dir/$name"
+        msg "Symlink dihapus: $dir/$name"
+      fi
+    done
+  done
+  if [[ -e "$TERMUX_BIN/pkg.real" ]]; then
+    mv "$TERMUX_BIN/pkg.real" "$TERMUX_BIN/pkg"
+    msg "pkg asli dikembalikan"
+  fi
+  msg "Selesai. File di $TOOLS_HOME tidak dihapus."
+}
+
+case "${1:-help}" in
+  install|update) do_install ;;
+  status) do_status ;;
+  uninstall) do_uninstall ;;
+  help|-h|--help) usage ;;
+  *) die "Perintah tidak dikenal: $1. Jalankan 'termux-tools help'." ;;
+esac
