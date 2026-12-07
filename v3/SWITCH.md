@@ -61,6 +61,8 @@ $OPENCODE_ROOT/                 # default $HOME/.opencode
 - Bila tidak ada agent yang cocok, sistem mencetak konfigurasi agent baru:
   `id`, `description`, `system`, `model`, `mode`. `agent create --ask ...`
   langsung menyimpannya dan mengaktifkannya.
+- `oc-switch install 3.0.0` (atau `3.x`) adalah alias ke rilis 2.x terbaru;
+  paket `v3/cli` belum tersedia di registry.
 - `model fallback` memilih model gratis `opencode/*-free` berikutnya.
 - `ask <ask>` menggabungkan keduanya: pilih agent, jalankan prompt, dan jika
   keluaran mengandung tanda `429`, `rate limit`, `quota`, atau `token habis`,

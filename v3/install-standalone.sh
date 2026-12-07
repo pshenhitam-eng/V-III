@@ -75,7 +75,12 @@ while [[ $# -gt 0 ]]; do
     -h|--help) usage; exit 0 ;;
     -v|--version)
       [[ -n "${2:-}" ]] || die "--version butuh argumen"
-      start_version="${2#v}"; shift 2 ;;
+      start_version="${2#v}"
+      if [[ "$start_version" == 3.* ]]; then
+        msg "Catatan: rilis 3.x belum tersedia; alias ke rilis terbaru 2.x."
+        start_version=""
+      fi
+      shift 2 ;;
     -d|--dir)
       [[ -n "${2:-}" ]] || die "--dir butuh argumen"
       custom_dir="$2"; shift 2 ;;

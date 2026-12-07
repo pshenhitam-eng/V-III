@@ -313,6 +313,11 @@ package_candidates() {
 install_version() {
   local version="$1"
   version="${version#v}"
+  if [[ "$version" == 3.* ]]; then
+    msg "Rilis 3.x belum tersedia; alias ke rilis terbaru yang tersedia."
+    version="$(remote_versions | head -n 1)"
+    [[ -n "$version" ]] || die "Gagal menentukan rilis terbaru."
+  fi
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Format versi tidak valid: $version"
   if [[ -x "$VERSIONS_DIR/$version/opencode" ]]; then
     msg "Versi $version sudah terpasang."

@@ -135,6 +135,10 @@ Output: `2.4.5 ... 2.0.0` (V2), lalu `1.18.18 ... 1.16.0` (V1).
 **Fakta penting:** `1.16.0` adalah versi 1.x terendah yang benar-benar tersedia
 di registry npm untuk paket ini. Versi `0.x` tidak dimasukkan dalam rantai.
 
+Belum ada rilis resmi `3.0.0` maupun paket `v3/cli` di registry. Karena itu
+`--version 3.0.0` (atau `3.x`) diperlakukan sebagai **alias ke rilis 2.x
+terbaru** (`2.4.5`), bukan versi nyata.
+
 ## Uji pemasangan (isolasi)
 
 ```bash
