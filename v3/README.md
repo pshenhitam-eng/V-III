@@ -81,8 +81,12 @@ termux-tools update
 termux-tools uninstall
 ```
 
-`termux-tools` mengunduh `pkg`, `install-v3-opencode`, dan `oc-switch` dari
-repo ke `$HOME/.termux-tools`, lalu membuat symlink di bin Termux.
+`termux-tools` mengunduh dirinya sendiri, `pkg`, `install-v3-opencode`, dan
+`oc-switch` dari repo ke `$HOME/.termux-tools`, lalu membuat symlink di bin
+Termux. Installer v3 juga dicache ke `$HOME/.termux-tools/install-standalone.sh`
+sehingga `install-v3-opencode` tetap bisa dipakai saat offline; jalankan
+`termux-tools update` untuk menyegarkannya. Unduhan dilakukan atomik dan
+diverifikasi dengan `bash -n` sebelum dipasang.
 
 Untuk mengembalikan `pkg` asli:
 ```bash

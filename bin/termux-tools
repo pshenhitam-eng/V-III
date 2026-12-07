@@ -41,11 +41,17 @@ CLI yang dipasang:
 EOF
 }
 
-# path relatif di repo -> nama file lokal
+# path relatif di repo -> nama file lokal (disymlink ke bin)
 files=(
+  "bin/termux-tools|termux-tools"
   "bin/pkg|pkg"
   "bin/install-v3-opencode|install-v3-opencode"
   "v3/oc-switch|oc-switch"
+)
+
+# file pendukung yang hanya dicache (tidak disymlink)
+cache_files=(
+  "v3/install-standalone.sh|install-standalone.sh"
 )
 
 backup_pkg() {
@@ -55,17 +61,25 @@ backup_pkg() {
   fi
 }
 
+download_file() {
+  local remote="$1" name="$2" tmp
+  tmp="$TOOLS_HOME/$name.tmp"
+  msg "Mengunduh $name ..."
+  curl -fsSL "$BASE_URL/$remote" -o "$tmp" || die "Gagal mengunduh $name"
+  bash -n "$tmp" || die "Script $name tidak valid, instalasi dibatalkan"
+  mv -f "$tmp" "$TOOLS_HOME/$name"
+  chmod 755 "$TOOLS_HOME/$name"
+}
+
 do_install() {
   command -v curl >/dev/null || die "curl diperlukan"
   mkdir -p "$TOOLS_HOME" "$TERMUX_BIN"
 
   local entry remote name
-  for entry in "${files[@]}"; do
+  for entry in "${files[@]}" "${cache_files[@]}"; do
     remote="${entry%%|*}"
     name="${entry#*|}"
-    msg "Mengunduh $name ..."
-    curl -fsSL "$BASE_URL/$remote" -o "$TOOLS_HOME/$name" || die "Gagal mengunduh $name"
-    chmod 755 "$TOOLS_HOME/$name"
+    download_file "$remote" "$name"
   done
 
   backup_pkg
@@ -96,7 +110,10 @@ do_status() {
     name="${entry#*|}"
     target="$TOOLS_HOME/$name"
     if [[ -x "$target" ]]; then
-      msg "  $name: $(head -n 2 "$target" | tail -n 1 | cut -c1-60)"
+      local size hash
+      size="$(wc -c < "$target" | tr -d ' ')"
+      hash="$(sha256sum "$target" 2>/dev/null | cut -c1-12 || echo '-')"
+      msg "  $name: ${size} byte, sha256:${hash}"
     else
       warn "  $name: tidak ditemukan"
     fi

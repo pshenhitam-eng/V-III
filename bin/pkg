@@ -5,16 +5,18 @@
 set -euo pipefail
 
 find_real_pkg() {
-  local candidate
+  local candidate resolved self
+  self="$(readlink -f "$0" 2>/dev/null || printf '%s\n' "$0")"
   for candidate in \
     "${REAL_PKG:-}" \
     /data/data/com.termux/files/usr/bin/pkg.real \
     /data/data/com.termux/files/usr/bin/pkg
   do
-    if [[ -n "$candidate" && -x "$candidate" ]]; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
+    [[ -n "$candidate" && -x "$candidate" ]] || continue
+    resolved="$(readlink -f "$candidate" 2>/dev/null || printf '%s\n' "$candidate")"
+    [[ "$resolved" == "$self" ]] && continue
+    printf '%s\n' "$candidate"
+    return 0
   done
   return 1
 }
